@@ -75,17 +75,14 @@ python scripts/update_data.py
 
 ## 自動交易（只限模擬盤）
 
-`scripts/paper_trade.mjs` 每個交易日數據更新完之後行一次，用 app 同一套評分決定買賣，喺 **Alpaca 模擬帳戶（假錢）** 落單，結果顯示喺「自動交易」頁。
+用 **富途牛牛模擬帳戶（假錢）** 照 J Law 策略自動買賣美股，結果顯示喺「自動交易」頁。
 
-- 模擬本金預設 HK$100,000（約 US$12,800，Variable `TRADING_CAPITAL_HKD` 可改，開始後改唔會生效）。Alpaca 模擬帳戶本身有 US$100,000，程式只用自己本金加減盈虧嗰部分計倉位同回報。
-- 程式寫死只連 `paper-api.alpaca.markets`，仲會檢查帳戶號碼係 `PA` 開頭（模擬帳戶）先落單，唔會用到真錢。
-- 設定：repo **Settings → Secrets and variables → Actions**
-  - Secrets：`ALPACA_KEY_ID`、`ALPACA_SECRET_KEY`（模擬盤 key；唔好貼喺任何對話或者程式碼入面）
-  - Variables：`TRADING_ENABLED=true` 先會落（模擬）單，否則只「試行」；`TRADING_STRATEGY` = `jlaw`（預設，參考 J Law 三條片嘅多重優勢進場點）或 `app`（App 評分）
-- J Law 策略喺成個標普 500 揀股：`update_screener.py` 會將 2 年股價寫入 `.cache/sp500-prices.json`（唔 commit、唔發佈）俾交易程式用。
-- 策略喺 `scripts/trading/strategies.mjs`；風險上限（每隻 10%、最多 8 隻、行業 30%、保留 20% 現金、每日最多買 2 隻、單日跌 3% 停買、回落 15% 全部賣出並停止）喺 `paper_trade.mjs` 嘅 `RISK`。
-- 緊急停止：`TRADING_ENABLED` 改做 `false`，或者停用 workflow。觸發「回落 15%」停止之後，要喺 Actions 手動 Run workflow 並剔「重新啟動」。
-- 交易紀錄存喺 `history` 分支嘅 `trading-log.json`（公開 repo，人人睇到）。
+- `scripts/trade_plan.mjs`：每晚喺 GitHub Actions 計好交易計劃（候選股、限價、止蝕、持倉要唔要賣），發佈去 `data/trade-plan.json`。
+- `trader/futu_trade.py`：喺 Aster 部 Windows 電腦行（要開住富途 OpenD），每星期一至五香港時間晚上 11 點照計劃落單。只用富途模擬環境（`TrdEnv.SIMULATE`）。安裝教學：[trader/README.md](trader/README.md)。
+- 策略喺 `scripts/trading/strategies.mjs`（預設 `jlaw`，Variable `TRADING_STRATEGY` 可以改做 `app`）；風險上限喺 `scripts/trading/risk.mjs`。
+- J Law 策略喺成個標普 500 揀股：`update_screener.py` 會將 2 年股價寫入 `.cache/sp500-prices.json`（唔 commit、唔發佈）。
+- 交易紀錄存喺 `history` 分支嘅 `trading-log.json`（公開 repo，人人睇到），由電腦程式用 GitHub token 上載。
+- 後備方案：`scripts/paper_trade.mjs` 用 Alpaca 模擬盤喺 GitHub Actions 直接行，要設定 Variable `TRADING_BROKER=alpaca` 同 Secrets `ALPACA_KEY_ID`／`ALPACA_SECRET_KEY`。
 
 ## 項目結構
 

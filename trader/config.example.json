@@ -1,0 +1,10 @@
+{
+  "futu_host": "127.0.0.1",
+  "futu_port": 11111,
+  "trading_enabled": false,
+  "capital_hkd": 100000,
+  "plan_url": "https://asterleung115.github.io/us-stock-helper/data/trade-plan.json",
+  "github_repo": "asterleung115/us-stock-helper",
+  "github_token": "",
+  "acc_id": 0
+}
