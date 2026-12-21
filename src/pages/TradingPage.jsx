@@ -61,6 +61,7 @@ function SetupGuide({ open }) {
         <li>去 alpaca.markets 免費開一個帳戶，登入後揀左上角嘅 <b>Paper Trading（模擬交易）</b>。</li>
         <li>喺模擬帳戶主頁嘅 API Keys 撳「Generate」，會見到 Key ID 同 Secret Key（Secret 只顯示一次）。</li>
         <li>去 GitHub repo → <b>Settings → Secrets and variables → Actions</b>：喺 <b>Secrets</b> 加 <code>ALPACA_KEY_ID</code> 同 <code>ALPACA_SECRET_KEY</code>。<b>唔好將 key 貼喺任何對話、網頁或者程式碼入面。</b></li>
+        <li>模擬本金預設係 <b>HK$100,000</b>（約 US$12,800）。Alpaca 模擬帳戶本身有 US$100,000，程式只會當自己有 HK$10 萬咁用。想改就喺 Variables 加 <code>TRADING_CAPITAL_HKD</code>（開始咗之後改唔會生效）。</li>
         <li>設定好之後，每日會先「試行」：記低會買賣乜，但唔落單。睇幾日覺得 OK，再喺 <b>Variables</b> 加 <code>TRADING_ENABLED</code> = <code>true</code>，先會真係喺模擬盤落單。</li>
         <li>想轉策略：喺 Variables 加 <code>TRADING_STRATEGY</code>，<code>jlaw</code>（J Law 多重優勢，預設）或者 <code>app</code>（App 評分）。</li>
         <li><b>緊急停止：</b>將 <code>TRADING_ENABLED</code> 改做 <code>false</code>，或者喺 Actions 頁停用個 workflow，即刻唔會再落單。</li>
@@ -118,7 +119,7 @@ export default function TradingPage({ setTicker, go }) {
           {d.halted && <span className="text-red-600 dark:text-red-400">{d.haltReason}</span>}
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="模擬資金" value={money(acc.equity)} sub={`現金 ${money(acc.cash)}`} />
+          <Stat label="模擬資金" value={acc.equityHkd != null ? `HK$${acc.equityHkd.toLocaleString('en-US')}` : money(acc.equity)} sub={`${acc.capitalHkd ? `本金 HK$${acc.capitalHkd.toLocaleString('en-US')}・` : ''}約 ${money(acc.equity)}，現金 ${money(acc.cash)}`} />
           <Stat label="累計回報" value={pct(ret)} cls={upDown(ret)} sub={start.date ? `由 ${start.date} 開始` : null} />
           <Stat label="同期 SPY" value={pct(spyRet)} cls={upDown(spyRet)} sub={ret != null && spyRet != null ? (ret >= spyRet ? '暫時跑贏大市' : '暫時跑輸大市') : null} />
           <Stat label="由最高位回落" value={pct(acc.drawdown)} cls={acc.drawdown < -0.08 ? 'text-down' : ''} sub="回落 15% 會緊急停止" />

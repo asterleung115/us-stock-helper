@@ -41,6 +41,7 @@ export const RISK = {
 const OPEN = new Set(['new', 'accepted', 'held', 'pending_new', 'partially_filled', 'accepted_for_bidding', 'pending_replace']);
 const readJSON = (p, fb = null) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return fb; } };
 const round2 = (x) => Math.round(x * 100) / 100;
+const HKD = 7.8; // 港元聯繫匯率
 const notice = (title, msg) => console.log(`::notice title=${title}::${msg.replace(/\n/g, ' ')}`);
 
 function summary(md) {
@@ -88,7 +89,7 @@ export async function main(env = process.env) {
   if (account.trading_blocked || account.account_blocked) { run.notes.push('Alpaca 帳戶被暫停交易，今次只記錄。'); run.dry = true; }
   const live = !run.dry; // live = 會落「模擬」單
 
-  const equity = +account.equity, lastEquity = +account.last_equity, cash = +account.cash;
+  const acctEquity = +account.equity, acctLast = +account.last_equity, acctCash = +account.cash;
 
   // ---- 數據 ----
   const index = readJSON(join(DATA, 'index.json'), { tickers: [] });
@@ -136,7 +137,14 @@ export async function main(env = process.env) {
   }
   for (const [t, so] of Object.entries(log.stoppedOut)) if (!asOf || daysBetween(so.d, asOf) > 7) delete log.stoppedOut[t];
 
-  if (!log.start) log.start = { date: asOf, at: now, equity, spy: spy?.c?.at(-1) ?? null };
+  // ---- 模擬本金：只當帳戶入面有 HK$100,000（預設，按聯繫匯率 7.8 換算），用嚟計倉位、回報同風險 ----
+  // Alpaca 模擬帳戶預設有 US$100,000；程式只會用自己本金加減盈虧嗰部分，唔會用晒成個帳戶。
+  const capHkd = +(env.TRADING_CAPITAL_HKD || 100000);
+  if (!log.start) log.start = { date: asOf, at: now, capitalHkd: capHkd, capital: round2(capHkd / HKD), equity: round2(capHkd / HKD), acctEquity, spy: spy?.c?.at(-1) ?? null };
+  const offset = log.start.capital != null ? log.start.capital - (log.start.acctEquity ?? acctEquity) : 0;
+  const equity = acctEquity + offset, lastEquity = acctLast + offset;
+  const invested = positions.reduce((a, p) => a + Math.abs(+p.market_value), 0);
+  const cash = Math.min(acctCash, equity - invested);
   log.peakEquity = Math.max(log.peakEquity || 0, equity);
   if (asOf) {
     log.equity = (log.equity || []).filter((e) => e.d !== asOf);
@@ -318,7 +326,7 @@ export async function main(env = process.env) {
   log.enabled = enabled;
   log.strategy = { id: strategy.id, label: strategy.label, rules: strategy.rules };
   log.risk = RISK;
-  log.account = { equity: round2(equity), cash: round2(cash), lastEquity: round2(lastEquity), drawdown: dd };
+  log.account = { equity: round2(equity), cash: round2(cash), lastEquity: round2(lastEquity), drawdown: dd, equityHkd: Math.round(equity * HKD), cashHkd: Math.round(cash * HKD), capitalHkd: log.start.capitalHkd ?? null };
   log.positions = positions.map((p) => {
     const t = fromAlpaca(p.symbol), s = stocks.get(t);
     const stopOrder = orders.find((o) => o.symbol === p.symbol && o.side === 'sell' && o.stop_price);
@@ -332,7 +340,7 @@ export async function main(env = process.env) {
   writeFileSync(LOG_PATH, JSON.stringify(log, null, 1));
 
   const mode = run.dry ? '試行（冇落單）' : '模擬盤落單';
-  const line = `${mode}｜策略：${strategy.label}｜資金 $${round2(equity)}｜動作 ${run.actions.length} 個`;
+  const line = `${mode}｜策略：${strategy.label}｜資金 US$${round2(equity)}（約 HK$${Math.round(equity * HKD).toLocaleString('en-US')}）｜動作 ${run.actions.length} 個`;
   notice('自動模擬交易', line);
   summary(`### 自動模擬交易\n${line}\n\n${run.actions.map((a) => `- ${a.type} ${a.t || ''} ${a.qty ?? ''}：${a.reason || ''} (${a.status}${a.error ? ' ' + a.error : ''})`).join('\n') || '- 冇動作'}\n\n${run.notes.map((n) => `- ${n}`).join('\n')}`);
   if (run.actions.some((a) => a.status === 'error')) process.exitCode = 1;

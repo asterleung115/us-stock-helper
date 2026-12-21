@@ -82,6 +82,7 @@ jobs:
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           TRADING_ENABLED: ${{ vars.TRADING_ENABLED }}
           TRADING_STRATEGY: ${{ vars.TRADING_STRATEGY }}
+          TRADING_CAPITAL_HKD: ${{ vars.TRADING_CAPITAL_HKD }}
           TRADING_RESUME: ${{ inputs.resume_trading && 'true' || 'false' }}
         run: node scripts/paper_trade.mjs
 

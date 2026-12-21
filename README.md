@@ -77,6 +77,7 @@ python scripts/update_data.py
 
 `scripts/paper_trade.mjs` 每個交易日數據更新完之後行一次，用 app 同一套評分決定買賣，喺 **Alpaca 模擬帳戶（假錢）** 落單，結果顯示喺「自動交易」頁。
 
+- 模擬本金預設 HK$100,000（約 US$12,800，Variable `TRADING_CAPITAL_HKD` 可改，開始後改唔會生效）。Alpaca 模擬帳戶本身有 US$100,000，程式只用自己本金加減盈虧嗰部分計倉位同回報。
 - 程式寫死只連 `paper-api.alpaca.markets`，仲會檢查帳戶號碼係 `PA` 開頭（模擬帳戶）先落單，唔會用到真錢。
 - 設定：repo **Settings → Secrets and variables → Actions**
   - Secrets：`ALPACA_KEY_ID`、`ALPACA_SECRET_KEY`（模擬盤 key；唔好貼喺任何對話或者程式碼入面）
