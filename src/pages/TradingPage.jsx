@@ -53,20 +53,26 @@ function EquityChart({ points }) {
   );
 }
 
+const GUIDE = 'https://github.com/asterleung115/us-stock-helper/blob/main/trader/README.md';
+
 function SetupGuide({ open }) {
   return (
     <details open={open} className="rounded-xl border border-ink-200 p-3 text-sm dark:border-ink-700">
-      <summary className="cursor-pointer font-bold">點樣開始／設定</summary>
+      <summary className="cursor-pointer font-bold">點樣開始／設定（富途牛牛模擬盤）</summary>
       <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed text-ink-700 dark:text-ink-300">
-        <li>去 alpaca.markets 免費開一個帳戶，登入後揀左上角嘅 <b>Paper Trading（模擬交易）</b>。</li>
-        <li>喺模擬帳戶主頁嘅 API Keys 撳「Generate」，會見到 Key ID 同 Secret Key（Secret 只顯示一次）。</li>
-        <li>去 GitHub repo → <b>Settings → Secrets and variables → Actions</b>：喺 <b>Secrets</b> 加 <code>ALPACA_KEY_ID</code> 同 <code>ALPACA_SECRET_KEY</code>。<b>唔好將 key 貼喺任何對話、網頁或者程式碼入面。</b></li>
-        <li>模擬本金預設係 <b>HK$100,000</b>（約 US$12,800）。Alpaca 模擬帳戶本身有 US$100,000，程式只會當自己有 HK$10 萬咁用。想改就喺 Variables 加 <code>TRADING_CAPITAL_HKD</code>（開始咗之後改唔會生效）。</li>
-        <li>設定好之後，每日會先「試行」：記低會買賣乜，但唔落單。睇幾日覺得 OK，再喺 <b>Variables</b> 加 <code>TRADING_ENABLED</code> = <code>true</code>，先會真係喺模擬盤落單。</li>
-        <li>想轉策略：喺 Variables 加 <code>TRADING_STRATEGY</code>，<code>jlaw</code>（J Law 多重優勢，預設）或者 <code>app</code>（App 評分）。</li>
-        <li><b>緊急停止：</b>將 <code>TRADING_ENABLED</code> 改做 <code>false</code>，或者喺 Actions 頁停用個 workflow，即刻唔會再落單。</li>
+        <li>喺牛牛 app 開通美股<b>模擬交易</b>。</li>
+        <li>喺 Windows 電腦安裝富途 <b>OpenD</b>，用你嘅富途帳戶登入，並保持開住。</li>
+        <li>安裝 Python，然後喺 GitHub 下載呢個項目，打開入面嘅 <code>trader</code> 資料夾，雙擊 <code>install.bat</code>。</li>
+        <li>雙擊 <code>run-futu.bat</code> 試行一次（只記錄，唔落單），再雙擊 <code>schedule-task.bat</code>，設定每星期一至五晚上 11 點自動行。</li>
+        <li>想 app 呢頁顯示結果：喺 GitHub 整一個只可以改呢個 repo 嘅 token，貼入 <code>config.json</code> 嘅 <code>github_token</code>。<b>唔好貼喺任何對話或者網頁。</b></li>
+        <li>試行幾日覺得 OK，將 <code>config.json</code> 嘅 <code>trading_enabled</code> 改做 <code>true</code>，先會真係喺模擬盤落單。</li>
+        <li><b>緊急停止：</b>將 <code>trading_enabled</code> 改返 <code>false</code>，或者喺「工作排程器」停用 US-Stock-Paper-Trader。</li>
       </ol>
-      <p className="mt-2 text-xs text-ink-500">程式寫死只連 Alpaca 模擬盤（paper-api.alpaca.markets），再檢查帳戶號碼係模擬帳戶先會落單，唔會用到真錢。注意：呢個 repo 係公開嘅，模擬交易紀錄人人都睇到。</p>
+      <p className="mt-2 text-xs text-ink-500">
+        詳細步驟：<a className="text-brand-700 underline dark:text-brand-400" href={GUIDE} target="_blank" rel="noreferrer">安裝教學</a>。
+        模擬本金預設 HK$100,000（<code>capital_hkd</code>）。程式寫死只用富途模擬環境（TrdEnv.SIMULATE），唔會用到真錢。
+        富途模擬盤冇止蝕單，所以止蝕係每晚開市後由程式檢查，跌穿就用市價賣出；隔夜大跌可能蝕多過止蝕位。注意：呢個 repo 係公開嘅，模擬交易紀錄人人都睇到。
+      </p>
     </details>
   );
 }
@@ -83,7 +89,7 @@ export default function TradingPage({ setTicker, go }) {
     <Card>
       <Title icon={Bot}>自動交易（模擬盤）</Title>
       <p className="text-sm leading-relaxed text-ink-600 dark:text-ink-300">
-        每個美股交易日收市後，程式會用固定規則決定買賣，喺 Alpaca <b>模擬帳戶</b>（假錢）自動落單，再同 SPY 比較。目的係用幾個月時間睇下一套規則係咪真係有用，<b>唔涉及真錢</b>。
+        每晚 GitHub 用固定規則計好交易計劃，你部電腦喺美股開市後照住喺富途牛牛<b>模擬帳戶</b>（假錢）自動落單，再同 SPY 比較。目的係用幾個月時間睇下一套規則係咪真係有用，<b>唔涉及真錢</b>。
       </p>
     </Card>
   );
@@ -92,7 +98,7 @@ export default function TradingPage({ setTicker, go }) {
     return (
       <div className="space-y-4">
         {intro}
-        <Card><Note>未開始。跟住下面步驟設定好 Alpaca 模擬帳戶，之後每日收市後會自動更新呢頁。</Note><div className="mt-3"><SetupGuide open /></div></Card>
+        <Card><Note>未開始。跟住下面步驟設定好富途模擬盤，之後每次行完都會更新呢頁（網站每朝更新一次）。</Note><div className="mt-3"><SetupGuide open /></div></Card>
         <Disclaimer />
       </div>
     );

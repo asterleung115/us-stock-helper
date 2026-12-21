@@ -13,33 +13,22 @@
 //
 // 只供學習用途，唔係投資建議。
 
-import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { technical, fundamental, chips, analysts, verdict } from '../src/lib/analysis.js';
+import { loadStocks, readJSON, daysBetween } from './trading/data.mjs';
 import { createClient, flattenOrders, toAlpaca, fromAlpaca, sleep } from './trading/alpaca.mjs';
 import { STRATEGIES } from './trading/strategies.mjs';
+import { RISK } from './trading/risk.mjs';
+
+export { RISK };
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = process.env.TRADING_DATA_DIR || join(ROOT, 'public', 'data');
 const LOG_PATH = process.env.TRADING_LOG || join(DATA, 'trading.json');
 
-// 風險上限：唔理用邊個策略都一樣
-export const RISK = {
-  maxPositionPct: 0.10, // 每隻股最多佔總資金
-  riskPerTradePct: 0.01, // 每單如果打中止蝕，最多蝕總資金 1%
-  maxPositions: 8,
-  maxSectorPct: 0.30,
-  minCashPct: 0.20,
-  maxNewPerDay: 2,
-  dailyLossStopPct: -0.03, // 單日組合跌超過 3%：當日唔再買
-  killDrawdownPct: -0.15, // 由最高位回落 15%：全部賣出並停止，要手動重開
-  earningsBlackoutDays: 7, // 業績公布前一星期唔買
-  fallbackStopPct: 0.08,
-};
 
 const OPEN = new Set(['new', 'accepted', 'held', 'pending_new', 'partially_filled', 'accepted_for_bidding', 'pending_replace']);
-const readJSON = (p, fb = null) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return fb; } };
 const round2 = (x) => Math.round(x * 100) / 100;
 const HKD = 7.8; // 港元聯繫匯率
 const notice = (title, msg) => console.log(`::notice title=${title}::${msg.replace(/\n/g, ' ')}`);
@@ -47,23 +36,6 @@ const notice = (title, msg) => console.log(`::notice title=${title}::${msg.repla
 function summary(md) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
 }
-
-/** 用 app 同一套分析計每隻股票嘅分數 */
-function analyse(ticker, market) {
-  const prices = readJSON(join(DATA, 'prices', `${ticker}.json`));
-  if (!prices?.c?.length) return null;
-  const snap = readJSON(join(DATA, 'fundamentals', `${ticker}.json`));
-  const isEtf = snap?.type === 'etf';
-  const tech = technical(prices, market);
-  const fund = !isEtf && snap?.symbol ? fundamental(snap) : null;
-  const street = snap?.street || null;
-  const chip = street ? chips(street) : null;
-  const analyst = street ? analysts(street, tech.price) : null;
-  const v = verdict(tech, fund, { fundIsReal: !!fund, isEtf, chip, analyst });
-  return { t: ticker, prices, tech, verdict: v, isEtf, sector: snap?.sector || '其他', marketCap: snap?.marketCap ?? null, nextEarnings: snap?.nextEarnings || null, lastDate: prices.d.at(-1) };
-}
-
-function daysBetween(a, b) { return Math.round((new Date(b) - new Date(a)) / 86400000); }
 
 function newLog() {
   return { version: 1, mode: 'paper', start: null, peakEquity: null, halted: false, haltReason: null, stops: {}, equity: [], runs: [] };
@@ -92,28 +64,8 @@ export async function main(env = process.env) {
   const acctEquity = +account.equity, acctLast = +account.last_equity, acctCash = +account.cash;
 
   // ---- 數據 ----
-  const index = readJSON(join(DATA, 'index.json'), { tickers: [] });
-  const market = readJSON(join(DATA, 'prices', 'VTI.json'));
-  const spy = readJSON(join(DATA, 'prices', 'SPY.json'));
-  const asOf = spy?.d?.at(-1) || null;
-  const stocks = new Map();
-  for (const { t } of index.tickers || []) {
-    try { const s = analyse(t, market); if (s) stocks.set(t, s); } catch (e) { console.error(`${t} 分析失敗：${e.message}`); }
-  }
-  // 標普 500 股票池（update_screener.py 寫，唔發佈）：J Law 策略要喺大範圍揀強勢股
-  if (strategy.wideUniverse) {
-    const uni = readJSON(env.TRADING_UNIVERSE || join(ROOT, '.cache', 'sp500-prices.json'), {});
-    let added = 0;
-    for (const [t, u] of Object.entries(uni)) {
-      if (stocks.has(t) || t === 'SPY') continue;
-      try {
-        const prices = { t, d: u.d, o: u.o, h: u.h, l: u.l, c: u.c, v: u.v };
-        stocks.set(t, { t, prices, tech: technical(prices, market), verdict: { score: null }, isEtf: false, sector: u.sector || '其他', marketCap: u.mcap ?? null, nextEarnings: null, lastDate: u.d.at(-1), wide: true });
-        added++;
-      } catch (e) { console.error(`${t} 分析失敗：${e.message}`); }
-    }
-    run.notes.push(`股票池：app 清單 ${stocks.size - added} 隻 + 標普 500 另外 ${added} 隻`);
-  }
+  const { stocks, spy, asOf, added } = loadStocks({ dataDir: DATA, universePath: env.TRADING_UNIVERSE || join(ROOT, '.cache', 'sp500-prices.json'), wide: strategy.wideUniverse });
+  if (strategy.wideUniverse) run.notes.push(`股票池：app 清單 ${stocks.size - added} 隻 + 標普 500 另外 ${added} 隻`);
   const stale = !asOf || daysBetween(asOf, now) > 5;
   if (stale) run.notes.push(`數據太舊（最後交易日 ${asOf || '未知'}），今次唔開新倉。`);
 
