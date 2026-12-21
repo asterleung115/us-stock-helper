@@ -99,12 +99,42 @@ export async function main(env = process.env) {
   for (const { t } of index.tickers || []) {
     try { const s = analyse(t, market); if (s) stocks.set(t, s); } catch (e) { console.error(`${t} 分析失敗：${e.message}`); }
   }
+  // 標普 500 股票池（update_screener.py 寫，唔發佈）：J Law 策略要喺大範圍揀強勢股
+  if (strategy.wideUniverse) {
+    const uni = readJSON(env.TRADING_UNIVERSE || join(ROOT, '.cache', 'sp500-prices.json'), {});
+    let added = 0;
+    for (const [t, u] of Object.entries(uni)) {
+      if (stocks.has(t) || t === 'SPY') continue;
+      try {
+        const prices = { t, d: u.d, o: u.o, h: u.h, l: u.l, c: u.c, v: u.v };
+        stocks.set(t, { t, prices, tech: technical(prices, market), verdict: { score: null }, isEtf: false, sector: u.sector || '其他', marketCap: u.mcap ?? null, nextEarnings: null, lastDate: u.d.at(-1), wide: true });
+        added++;
+      } catch (e) { console.error(`${t} 分析失敗：${e.message}`); }
+    }
+    run.notes.push(`股票池：app 清單 ${stocks.size - added} 隻 + 標普 500 另外 ${added} 隻`);
+  }
   const stale = !asOf || daysBetween(asOf, now) > 5;
   if (stale) run.notes.push(`數據太舊（最後交易日 ${asOf || '未知'}），今次唔開新倉。`);
 
   // ---- 帳戶狀態 ----
   let positions = await client.positions();
   let orders = flattenOrders(await client.openOrders()).filter((o) => OPEN.has(o.status));
+  const refreshOrders = async () => { orders = flattenOrders(await client.openOrders()).filter((o) => OPEN.has(o.status)); };
+
+  // log.stops[t]：每隻持倉嘅止蝕、入場價、R、支持區、有冇賣過一半（舊格式係數字）
+  log.stops ||= {};
+  log.stoppedOut ||= {};
+  for (const [t, v] of Object.entries(log.stops)) if (typeof v === 'number') log.stops[t] = { stop: v, filled: true };
+  const heldNow = new Set(positions.map((p) => fromAlpaca(p.symbol)));
+  for (const t of heldNow) if (log.stops[t]) log.stops[t].filled = true;
+  // 偵測「打中止蝕」：之前已成交、而家冇咗持倉，又唔係我哋按規則賣嘅
+  const pendingNow = new Set(orders.filter((o) => o.side === 'buy').map((o) => fromAlpaca(o.symbol)));
+  for (const [t, m] of Object.entries(log.stops)) {
+    if (heldNow.has(t) || pendingNow.has(t)) continue;
+    if (m.filled) { log.stoppedOut[t] = { d: asOf, stop: m.stop, zoneLo: m.zoneLo ?? null, zoneHi: m.zoneHi ?? null }; run.notes.push(`${t} 打中止蝕（約 ${m.stop}）。7 日內如果縮量收返上支持，可以重新進場。`); }
+    delete log.stops[t];
+  }
+  for (const [t, so] of Object.entries(log.stoppedOut)) if (!asOf || daysBetween(so.d, asOf) > 7) delete log.stoppedOut[t];
 
   if (!log.start) log.start = { date: asOf, at: now, equity, spy: spy?.c?.at(-1) ?? null };
   log.peakEquity = Math.max(log.peakEquity || 0, equity);
@@ -129,53 +159,87 @@ export async function main(env = process.env) {
     } else act({ type: 'liquidate', reason, status: 'dry' });
   }
 
+  /** 取消一隻股所有未成交單（包括止蝕單），確認清晒先返回 */
+  async function cancelSymbol(symbol) {
+    for (let i = 0; i < 10; i++) {
+      const left = flattenOrders(await client.openOrders()).filter((o) => o.symbol === symbol && OPEN.has(o.status));
+      if (!left.length) return;
+      for (const o of left) await client.cancel(o.id).catch(() => {});
+      await sleep(1000);
+    }
+    throw new Error('取消唔到舊訂單');
+  }
+
   if (log.halted) {
     run.notes.push(`已停止：${log.haltReason}。要重開請喺 Actions 手動行並揀「重新啟動」。`);
   } else {
-    // ---- 1. 賣出（先取消嗰隻股所有未成交單，包括止蝕單） ----
-    const sold = new Set();
+    // ---- 0. 上一個交易時段冇成交嘅限價買單（開市高開太多，唔追）就取消 ----
+    let cancelled = false;
+    for (const o of orders.filter((o) => o.side === 'buy' && o.submitted_at && Date.parse(now) - Date.parse(o.submitted_at) > 16 * 3600e3)) {
+      const t = fromAlpaca(o.symbol), reason = '限價買單上個交易時段冇成交（高開超過 2%，唔追），取消';
+      if (!live) { act({ type: 'cancel', t, reason, status: 'dry' }); continue; }
+      try { await client.cancel(o.id); act({ type: 'cancel', t, reason, status: 'submitted' }); delete log.stops[t]; cancelled = true; }
+      catch (e) { act({ type: 'cancel', t, reason, status: 'error', error: e.message }); }
+    }
+    if (cancelled) { await sleep(1000); await refreshOrders(); }
+
+    const mk = strategy.marketOk({ spy });
+
+    // ---- 1. 賣出：全部賣（規則）或者賣一半（獲利／急漲） ----
+    const sold = new Set(), restopped = new Set();
     for (const p of positions) {
       const t = fromAlpaca(p.symbol);
       const s = stocks.get(t);
       if (!s) { run.notes.push(`${t} 冇最新數據，今次唔評估。`); continue; }
-      const why = strategy.exit(s, p, { spy });
-      if (!why) continue;
       const qty = Math.floor(+p.qty);
-      if (!live) { act({ type: 'sell', t, qty, price: s.tech.price, reason: why, status: 'dry' }); sold.add(t); continue; }
+      let why = strategy.exit(s, p, { spy });
+      if (!why && mk.reduce && +p.unrealized_plpc <= 0) why = '大市唔健康，減持未有利潤嘅股票';
+      if (why) {
+        if (!live) { act({ type: 'sell', t, qty, price: s.tech.price, reason: why, status: 'dry' }); sold.add(t); continue; }
+        try {
+          await cancelSymbol(p.symbol);
+          const o = await client.submit({ symbol: p.symbol, qty: String(qty), side: 'sell', type: 'market', time_in_force: 'day' });
+          act({ type: 'sell', t, qty, price: s.tech.price, reason: why, status: 'submitted', orderId: o.id });
+          sold.add(t);
+          delete log.stops[t];
+        } catch (e) { act({ type: 'sell', t, qty, reason: why, status: 'error', error: e.message }); }
+        continue;
+      }
+      const meta = log.stops[t] || {};
+      const part = strategy.manage?.(s, p, meta);
+      const half = Math.floor(qty / 2);
+      if (!part || half < 1) continue;
+      const newStop = round2(part.newStop);
+      if (!live) { act({ type: 'partial', t, qty: half, price: s.tech.price, stop: newStop, reason: part.reason, status: 'dry' }); continue; }
       try {
-        let cleared = false;
-        for (let i = 0; i < 10 && !cleared; i++) {
-          const left = flattenOrders(await client.openOrders()).filter((o) => o.symbol === p.symbol && OPEN.has(o.status));
-          if (!left.length) { cleared = true; break; }
-          for (const o of left) await client.cancel(o.id).catch(() => {});
-          await sleep(1000);
-        }
-        if (!cleared) throw new Error('取消唔到舊訂單，今次唔賣');
-        const o = await client.submit({ symbol: p.symbol, qty: String(qty), side: 'sell', type: 'market', time_in_force: 'day' });
-        act({ type: 'sell', t, qty, price: s.tech.price, reason: why, status: 'submitted', orderId: o.id });
-        sold.add(t);
-        delete log.stops[t];
-      } catch (e) { act({ type: 'sell', t, qty, reason: why, status: 'error', error: e.message }); }
+        await cancelSymbol(p.symbol);
+        const o = await client.submit({ symbol: p.symbol, qty: String(half), side: 'sell', type: 'market', time_in_force: 'day' });
+        await client.submit({ symbol: p.symbol, qty: String(qty - half), side: 'sell', type: 'stop', stop_price: String(newStop), time_in_force: 'gtc' });
+        act({ type: 'partial', t, qty: half, price: s.tech.price, stop: newStop, reason: part.reason, status: 'submitted', orderId: o.id });
+        log.stops[t] = { ...meta, stop: newStop, partial: true, filled: true };
+        restopped.add(t);
+      } catch (e) { act({ type: 'partial', t, qty: half, reason: part.reason, status: 'error', error: e.message }); }
     }
+    if (live && (sold.size || restopped.size)) await refreshOrders();
 
     // ---- 2. 冇賣嘅持倉都要有止蝕單 ----
     for (const p of positions) {
       const t = fromAlpaca(p.symbol);
-      if (sold.has(t)) continue;
+      if (sold.has(t) || restopped.has(t)) continue;
       const hasStop = orders.some((o) => o.symbol === p.symbol && o.side === 'sell' && (o.type === 'stop' || o.type === 'stop_limit'));
       if (hasStop) continue;
-      const stop = round2(log.stops?.[t] || +p.avg_entry_price * (1 - RISK.fallbackStopPct));
+      const stop = round2(log.stops[t]?.stop || +p.avg_entry_price * (1 - RISK.fallbackStopPct));
       const reason = `補放止蝕單 @ ${stop}`;
       if (!live) { act({ type: 'stop', t, qty: +p.qty, stop, reason, status: 'dry' }); continue; }
       try {
         const o = await client.submit({ symbol: p.symbol, qty: String(Math.floor(+p.qty)), side: 'sell', type: 'stop', stop_price: String(stop), time_in_force: 'gtc' });
         act({ type: 'stop', t, qty: +p.qty, stop, reason, status: 'submitted', orderId: o.id });
+        log.stops[t] = { ...(log.stops[t] || {}), stop, filled: true };
       } catch (e) { act({ type: 'stop', t, qty: +p.qty, stop, reason, status: 'error', error: e.message }); }
     }
 
     // ---- 3. 買入 ----
     const dayChange = lastEquity ? equity / lastEquity - 1 : 0;
-    const mk = strategy.marketOk({ spy });
     const pendingBuys = orders.filter((o) => o.side === 'buy');
     const held = new Set([...positions.map((p) => fromAlpaca(p.symbol)), ...pendingBuys.map((o) => fromAlpaca(o.symbol))]);
     const kept = positions.filter((p) => !sold.has(fromAlpaca(p.symbol)));
@@ -192,19 +256,18 @@ export async function main(env = process.env) {
       for (const p of kept) addSector(fromAlpaca(p.symbol), Math.abs(+p.market_value));
       let pendingValue = 0;
       for (const o of pendingBuys) {
-        const t = fromAlpaca(o.symbol), px = stocks.get(t)?.tech.price || 0;
+        const t = fromAlpaca(o.symbol), px = +(o.limit_price || 0) || stocks.get(t)?.tech.price || 0;
         const val = +(o.qty || 0) * px || +(o.notional || 0);
         pendingValue += val; addSector(t, val);
       }
       let available = cash - RISK.minCashPct * equity - pendingValue;
 
       const cands = [];
-      const skips = [];
       for (const s of stocks.values()) {
         if (s.isEtf || held.has(s.t) || s.lastDate !== asOf) continue;
-        if (s.nextEarnings && daysBetween(asOf, s.nextEarnings) >= 0 && daysBetween(asOf, s.nextEarnings) <= RISK.earningsBlackoutDays) { skips.push({ t: s.t, why: `${s.nextEarnings} 公布業績` }); continue; }
-        const e = strategy.entry(s, { spy });
-        if (e.skip) { skips.push({ t: s.t, why: e.skip }); continue; }
+        if (s.nextEarnings && daysBetween(asOf, s.nextEarnings) >= 0 && daysBetween(asOf, s.nextEarnings) <= RISK.earningsBlackoutDays) continue;
+        const e = strategy.entry(s, { spy, stoppedOut: log.stoppedOut[s.t] || null });
+        if (e.skip) continue;
         cands.push({ s, ...e });
       }
       cands.sort((a, b) => b.rank - a.rank);
@@ -213,7 +276,8 @@ export async function main(env = process.env) {
 
       for (const c of cands) {
         if (slots <= 0) break;
-        const { s } = c, price = s.tech.price;
+        const { s } = c;
+        const price = c.limit ? round2(c.limit) : s.tech.price; // 用限價計倉位，保守啲
         const stop = round2(Math.min(c.stop, price * 0.995));
         const riskPct = 1 - stop / price;
         let size = Math.min(RISK.maxPositionPct * equity, (RISK.riskPerTradePct * equity) / riskPct, available);
@@ -221,16 +285,19 @@ export async function main(env = process.env) {
         size = Math.min(size, secRoom);
         const qty = Math.floor(size / price);
         if (qty < 1) { run.notes.push(`${s.t}：${secRoom < price ? `${s.sector} 行業已到 30% 上限` : '可用現金唔夠（要保留 20% 現金）'}`); continue; }
-        const reason = c.reason;
+        const reason = c.reason + (c.limit ? `；限價 ${price}（防追高）` : '');
         if (!live) { act({ type: 'buy', t: s.t, qty, price, stop, reason, status: 'dry' }); }
         else {
           try {
-            const o = await client.submit({
-              symbol: toAlpaca(s.t), qty: String(qty), side: 'buy', type: 'market', time_in_force: 'gtc',
+            const order = {
+              symbol: toAlpaca(s.t), qty: String(qty), side: 'buy', time_in_force: 'gtc',
               order_class: 'oto', stop_loss: { stop_price: String(stop) },
-            });
+              ...(c.limit ? { type: 'limit', limit_price: String(price) } : { type: 'market' }),
+            };
+            const o = await client.submit(order);
             act({ type: 'buy', t: s.t, qty, price, stop, reason, status: 'submitted', orderId: o.id });
-            log.stops[s.t] = stop;
+            log.stops[s.t] = { stop, entry: price, r: round2(price - stop), zoneLo: c.zoneLo ?? null, zoneHi: c.zoneHi ?? null, partial: false, filled: false, at: asOf };
+            delete log.stoppedOut[s.t];
           } catch (e) { act({ type: 'buy', t: s.t, qty, price, stop, reason, status: 'error', error: e.message }); continue; }
         }
         available -= qty * price;
@@ -257,7 +324,7 @@ export async function main(env = process.env) {
     const stopOrder = orders.find((o) => o.symbol === p.symbol && o.side === 'sell' && o.stop_price);
     return {
       t, qty: +p.qty, avg: +p.avg_entry_price, price: +p.current_price, value: +p.market_value, plpc: +p.unrealized_plpc,
-      stop: stopOrder ? +stopOrder.stop_price : log.stops?.[t] ?? null, score: s?.verdict.score ?? null, sector: s?.sector ?? null,
+      stop: stopOrder ? +stopOrder.stop_price : log.stops?.[t]?.stop ?? null, score: s?.verdict.score ?? null, sector: s?.sector ?? null,
     };
   });
   log.pending = orders.filter((o) => !o.stop_price || o.side === 'buy').map((o) => ({ t: fromAlpaca(o.symbol), side: o.side, qty: +o.qty, type: o.type, at: o.submitted_at }));

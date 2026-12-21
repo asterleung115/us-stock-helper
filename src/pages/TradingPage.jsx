@@ -13,7 +13,7 @@ function Title({ icon: Icon, children, sub }) {
 }
 
 const ACTION = {
-  buy: ['買入', 'good'], sell: ['賣出', 'bad'], stop: ['止蝕單', 'info'], liquidate: ['緊急全部賣出', 'bad'],
+  buy: ['買入', 'good'], sell: ['賣出', 'bad'], partial: ['賣一半', 'mid'], stop: ['止蝕單', 'info'], cancel: ['取消買單', 'na'], liquidate: ['緊急全部賣出', 'bad'],
 };
 const STATUS = { submitted: '已落單', dry: '試行（冇落單）', error: '失敗' };
 
