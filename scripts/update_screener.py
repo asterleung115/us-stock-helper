@@ -27,6 +27,7 @@ import yfinance as yf
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "data" / "screener.json"
+UNIVERSE = ROOT / ".cache" / "sp500-prices.json"  # 俾自動模擬交易用，唔會發佈
 MARKET = ROOT / "public" / "data" / "market.json"
 HISTORY = ROOT / "public" / "data" / "picks-history.json"  # workflow 會由 history 分支攞返舊記錄
 TOP_N = 10
@@ -235,12 +236,39 @@ def build_market(rows, market_date):
     print(f"::notice title=市場總覽::{market_date} 升 {up} 跌 {down}，恐懼貪婪 {round(fg)}（{label}）")
 
 
+def dump_trading_universe(df, metrics, infos):
+    """俾 scripts/paper_trade.mjs 用嘅標普 500 股價（最近 300 日 OHLCV），唔會發佈去網站"""
+    out = {}
+    for s in metrics:
+        try:
+            d = df[s].dropna(subset=["Close"]).tail(300)
+            if len(d) < 60:
+                continue
+            i = infos.get(s) or {}
+            out[s] = {
+                "d": [x.strftime("%Y-%m-%d") for x in d.index],
+                "o": [round(float(x), 4) for x in d["Open"]],
+                "h": [round(float(x), 4) for x in d["High"]],
+                "l": [round(float(x), 4) for x in d["Low"]],
+                "c": [round(float(x), 4) for x in d["Close"]],
+                "v": [int(x) if x == x else 0 for x in d["Volume"]],
+                "mcap": i.get("mcap"),
+                "sector": i.get("sector"),
+            }
+        except Exception:
+            continue
+    UNIVERSE.parent.mkdir(parents=True, exist_ok=True)
+    UNIVERSE.write_text(json.dumps(out, separators=(",", ":")))
+    print(f"模擬交易股票池：{len(out)} 隻")
+
+
 def main():
     syms, universe = sp500()
     print(f"篩選 {len(syms)} 隻（{universe}）")
 
     # 1) 股價（一次過下載，快好多）
-    df = yf.download(syms + [BENCH], period="1y", interval="1d", auto_adjust=True, group_by="ticker", threads=True, progress=False)
+    # 攞 2 年：篩選只用最近一年，但自動模擬交易要計 200 日線斜率同一年高位
+    df = yf.download(syms + [BENCH], period="2y", interval="1d", auto_adjust=True, group_by="ticker", threads=True, progress=False)
     market_date = str(df.index[-1].date())
     try:
         bench = df[BENCH]["Close"].dropna()
@@ -264,6 +292,11 @@ def main():
             if i:
                 infos[s] = i
     print(f"公司資料：{len(infos)} 隻成功")
+
+    try:
+        dump_trading_universe(df, metrics, infos)
+    except Exception as e:
+        print(f"::warning title=模擬交易股票池::寫唔到：{e}")
 
     rows = []
     for s, m in metrics.items():

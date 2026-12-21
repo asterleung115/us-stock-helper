@@ -1,6 +1,6 @@
 // 主程式：頂部導覽 + 各頁面。用網址 # 記住而家喺邊頁（例如 #analysis），方便分享同返回。
 import { useEffect, useState } from 'react';
-import { BookOpen, Search, BarChart3, Lightbulb, GitCompare, Map, Calculator, Settings, TrendingUp, LineChart } from 'lucide-react';
+import { BookOpen, Search, BarChart3, Lightbulb, GitCompare, Map, Calculator, Settings, TrendingUp, LineChart, Bot } from 'lucide-react';
 import LearnPage from './pages/LearnPage.jsx';
 import SearchPage from './pages/SearchPage.jsx';
 import AnalysisPage from './pages/AnalysisPage.jsx';
@@ -10,6 +10,7 @@ import MarketPage from './pages/MarketPage.jsx';
 import PathPage from './pages/PathPage.jsx';
 import ToolsPage from './pages/ToolsPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+import TradingPage from './pages/TradingPage.jsx';
 import { load, save } from './lib/storage.js';
 import { getIndex } from './lib/api.js';
 
@@ -19,6 +20,7 @@ const TABS = [
   ['search', '搜尋股票', Search],
   ['analysis', '分析', BarChart3],
   ['ideas', '潛力觀察', Lightbulb],
+  ['trading', '自動交易', Bot],
   ['compare', '比較', GitCompare],
   ['path', '學習路徑', Map],
   ['tools', '工具', Calculator],
@@ -79,6 +81,7 @@ export default function App() {
         {tab === 'search' && <SearchPage {...shared} />}
         {tab === 'analysis' && <AnalysisPage {...shared} />}
         {tab === 'ideas' && <IdeasPage {...shared} />}
+        {tab === 'trading' && <TradingPage {...shared} />}
         {tab === 'compare' && <ComparePage {...shared} />}
         {tab === 'path' && <PathPage />}
         {tab === 'tools' && <ToolsPage />}
