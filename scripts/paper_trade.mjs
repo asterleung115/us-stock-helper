@@ -9,7 +9,7 @@
 // 設定（喺 GitHub repo 嘅 Settings → Secrets and variables → Actions）：
 //   Secrets：ALPACA_KEY_ID、ALPACA_SECRET_KEY（模擬盤 key，唔好貼喺任何對話或者程式碼入面）
 //   Variables：TRADING_ENABLED=true 先會真係落（模擬）單，否則只會「試行」，記低會點做但唔落單
-//              TRADING_STRATEGY=app（預設）或者 jlaw
+//              TRADING_STRATEGY=jlaw（預設，J Law 多重優勢）或者 app（App 評分）
 //
 // 只供學習用途，唔係投資建議。
 
@@ -59,7 +59,7 @@ function analyse(ticker, market) {
   const chip = street ? chips(street) : null;
   const analyst = street ? analysts(street, tech.price) : null;
   const v = verdict(tech, fund, { fundIsReal: !!fund, isEtf, chip, analyst });
-  return { t: ticker, prices, tech, verdict: v, isEtf, sector: snap?.sector || '其他', nextEarnings: snap?.nextEarnings || null, lastDate: prices.d.at(-1) };
+  return { t: ticker, prices, tech, verdict: v, isEtf, sector: snap?.sector || '其他', marketCap: snap?.marketCap ?? null, nextEarnings: snap?.nextEarnings || null, lastDate: prices.d.at(-1) };
 }
 
 function daysBetween(a, b) { return Math.round((new Date(b) - new Date(a)) / 86400000); }
@@ -75,7 +75,7 @@ export async function main(env = process.env) {
     return { skipped: true };
   }
   const enabled = env.TRADING_ENABLED === 'true';
-  const strategy = STRATEGIES[env.TRADING_STRATEGY || 'app'] || STRATEGIES.app;
+  const strategy = STRATEGIES[env.TRADING_STRATEGY || 'jlaw'] || STRATEGIES.jlaw;
   const log = readJSON(LOG_PATH) || newLog();
   const now = env.TRADING_NOW || new Date().toISOString(); // TRADING_NOW 只係測試用
   const run = { at: now, dry: !enabled, strategy: strategy.id, notes: [], actions: [] };

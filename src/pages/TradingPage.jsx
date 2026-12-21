@@ -62,7 +62,7 @@ function SetupGuide({ open }) {
         <li>喺模擬帳戶主頁嘅 API Keys 撳「Generate」，會見到 Key ID 同 Secret Key（Secret 只顯示一次）。</li>
         <li>去 GitHub repo → <b>Settings → Secrets and variables → Actions</b>：喺 <b>Secrets</b> 加 <code>ALPACA_KEY_ID</code> 同 <code>ALPACA_SECRET_KEY</code>。<b>唔好將 key 貼喺任何對話、網頁或者程式碼入面。</b></li>
         <li>設定好之後，每日會先「試行」：記低會買賣乜，但唔落單。睇幾日覺得 OK，再喺 <b>Variables</b> 加 <code>TRADING_ENABLED</code> = <code>true</code>，先會真係喺模擬盤落單。</li>
-        <li>想轉策略：喺 Variables 加 <code>TRADING_STRATEGY</code>，<code>app</code>（App 評分，預設）或者 <code>jlaw</code>（動能回調，草稿）。</li>
+        <li>想轉策略：喺 Variables 加 <code>TRADING_STRATEGY</code>，<code>jlaw</code>（J Law 多重優勢，預設）或者 <code>app</code>（App 評分）。</li>
         <li><b>緊急停止：</b>將 <code>TRADING_ENABLED</code> 改做 <code>false</code>，或者喺 Actions 頁停用個 workflow，即刻唔會再落單。</li>
       </ol>
       <p className="mt-2 text-xs text-ink-500">程式寫死只連 Alpaca 模擬盤（paper-api.alpaca.markets），再檢查帳戶號碼係模擬帳戶先會落單，唔會用到真錢。注意：呢個 repo 係公開嘅，模擬交易紀錄人人都睇到。</p>

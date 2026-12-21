@@ -7,7 +7,7 @@
 //   entry(s, ctx)：符合就回傳 { rank, stop, reason }，唔符合回傳 { skip: '原因' }
 //   exit(s, pos, ctx)：要賣就回傳原因，唔使賣回傳 null
 
-import { sma } from '../../src/lib/indicators.js';
+import { sma, ema } from '../../src/lib/indicators.js';
 
 const last = (a) => a[a.length - 1];
 const pctTxt = (x) => `${(x * 100).toFixed(1)}%`;
@@ -37,19 +37,25 @@ const appScore = {
   },
 };
 
-/* ---------- 策略二：參考 J Law 公開講過嘅「動能 + 回調」概念（草稿，待確認） ---------- */
-// 公開資料嘅大意：強勢股大成交量突破 → 縮量回調到幾樣支持重疊嘅位（舊高、10/20/50 日線）→ 入市；
-// 止蝕放喺支持區下面。以下數字係我哋自己揀嘅起步值，唔係 J Law 本人嘅規則。
-const jlawDraft = {
+/* ---------- 策略二：參考 J Law 三條 YouTube 片嘅「多重優勢進場點」（M.E.T.A.） ---------- */
+// 參考（Aster 提供）：
+//   EP1《獲利最快的買賣時機：強勁趨勢發動時｜多重優勢進場點 Multiple Edge Trading Area》
+//   《快速選出強勢爆升股的方法｜TradingView 選股教學》（Stage 2 篩選）
+//   《7招學會股票技術分析》（50/200 日線、支持阻力、型態收窄）
+// 大意：只揀第二階段（Stage 2）升勢股；等大成交量突破之後，第一次縮量回調到「幾樣支持重疊」嘅位置先買
+// （舊阻力變支持 + 10 日線或 20 日 EMA/SMA 帶），唔追突破；止蝕放喺支持區失效嘅位置。
+// 片入面冇講死嘅數字（例如回調幾多 %、止蝕要預幾多位）係我哋自己揀嘅起步值，唔係 J Law 本人嘅規則。
+const jlaw = {
   id: 'jlaw',
-  label: '動能回調策略（參考 J Law 概念，草稿）',
+  label: 'J Law 多重優勢策略（參考 M.E.T.A.）',
   rules: [
     '大市：SPY 喺 50 日線之上先開新倉',
-    '強勢股：股價 > 50 日線 > 200 日線，200 日線向上，離 52 週高位唔超過 25%，近 3 個月跑贏 SPY',
-    '動能：過去 30 日內曾經以 1.5 倍平均成交量創 50 日新高（突破）',
-    '回調：由近期高位回落 3–12%，回到 10 日或 20 日線附近（3% 內），近 5 日成交量低過平均（縮量）',
-    '止蝕：支持區（20 日線同近 5 日低位較低者）再低 2%，最多離買入價 8%，太遠就唔買',
-    '賣出：收市跌穿 50 日線',
+    'Stage 2 篩選：股價高過 200 日線、50 日線高過 200 日線而且兩條都向上；市值 ≥ 20 億美元；每日成交額 ≥ 3,000 萬美元；Beta ≥ 1',
+    '動能：過去 30 日內曾經以 1.5 倍以上平均成交量突破 50 日高位（強勁趨勢發動）',
+    '唔追突破：等突破後第一次回調，回到舊阻力位（突破位）附近',
+    '多重優勢（最少 3 樣）：舊阻力變支持、10 日線或 20 日 EMA/SMA 支持帶、回調縮量、近 10 日波幅收窄',
+    '止蝕：支持區最低嗰條線再低 2%（支持區失效），離買入價超過 8% 就唔買',
+    '賣出：連續兩日收市跌穿 20 日支持帶，或者跌穿 200 日線（離開 Stage 2）',
   ],
   marketOk(ctx) {
     const c = ctx.spy?.c;
@@ -58,48 +64,72 @@ const jlawDraft = {
     return last(c) > m50 ? { ok: true } : { ok: false, reason: 'SPY 跌穿 50 日線，大市轉弱，暫停開新倉' };
   },
   entry(s, ctx) {
-    const p = s.prices, c = p.c, v = p.v, n = c.length, t = s.tech;
+    const p = s.prices, c = p.c, v = p.v, h = p.h, l = p.l, n = c.length, t = s.tech;
     if (n < 260 || t.m200 == null) return { skip: '數據未夠一年' };
     const price = last(c);
-    const m10 = last(sma(c, 10)), m20 = last(sma(c, 20));
-    const m200arr = sma(c, 200);
-    if (!(price > t.m50 && t.m50 > t.m200)) return { skip: '未符合 股價 > 50 日線 > 200 日線' };
-    if (!(m200arr[n - 1] > m200arr[n - 21])) return { skip: '200 日線未向上' };
-    if (price < t.hi52 * 0.75) return { skip: '離 52 週高位超過 25%' };
-    const spy = ctx.spy?.c;
-    const r3 = c[n - 1] / c[n - 64] - 1;
-    const spyR3 = spy && spy.length > 64 ? spy[spy.length - 1] / spy[spy.length - 64] - 1 : 0;
-    if (r3 <= spyR3) return { skip: `近 3 個月 ${pctTxt(r3)} 未跑贏 SPY ${pctTxt(spyR3)}` };
 
+    // ---- Stage 2 篩選 ----
+    const m50a = sma(c, 50), m200a = sma(c, 200);
+    if (!(price > t.m200 && t.m50 > t.m200)) return { skip: '未係 Stage 2（股價、50 日線要喺 200 日線之上）' };
+    if (!(m200a[n - 1] > m200a[n - 21] && m50a[n - 1] > m50a[n - 11])) return { skip: '50 日或 200 日線未向上' };
+    if (s.marketCap != null && s.marketCap < 2e9) return { skip: '市值細過 20 億美元' };
+    const dollarVol = c.slice(-20).reduce((a, x, i) => a + x * v[n - 20 + i], 0) / 20;
+    if (dollarVol < 3e7) return { skip: '每日成交額不足 3,000 萬美元' };
+    if (t.beta != null && t.beta < 1) return { skip: `Beta ${t.beta.toFixed(2)} 低過 1` };
+
+    // ---- 動能：大成交量突破 ----
     const vol50 = sma(v, 50);
-    let breakout = false;
-    for (let i = n - 30; i < n; i++) {
-      const prevHi = Math.max(...c.slice(i - 50, i));
-      if (c[i] > prevHi && v[i] > 1.5 * vol50[i - 1]) { breakout = true; break; }
+    let bo = -1, level = null;
+    for (let i = n - 30; i < n - 1; i++) {
+      const prevHi = Math.max(...h.slice(i - 50, i));
+      if (c[i] > prevHi && v[i] > 1.5 * vol50[i - 1]) { bo = i; level = prevHi; }
     }
-    if (!breakout) return { skip: '過去 30 日冇大成交量突破' };
+    if (bo < 0) return { skip: '過去 30 日冇大成交量突破' };
 
-    const hi20 = Math.max(...c.slice(-20));
-    const pullback = 1 - price / hi20;
-    if (pullback < 0.03 || pullback > 0.12) return { skip: `由近期高位回落 ${pctTxt(pullback)}，唔喺 3–12%` };
-    const nearMa = [m10, m20].some((m) => price >= m * 0.99 && price <= m * 1.03);
-    if (!nearMa) return { skip: '未回到 10 日或 20 日線附近' };
-    const vol5 = v.slice(-5).reduce((a, b) => a + b, 0) / 5;
-    if (vol5 >= vol50[n - 1]) return { skip: '回調時成交量冇收縮' };
+    // ---- 支持帶 ----
+    const m10 = last(sma(c, 10)), s20 = last(sma(c, 20)), e20 = last(ema(c, 20));
+    const bandLo = Math.min(s20, e20), bandHi = Math.max(s20, e20);
+    const near = (x, lo, hi) => x >= lo && x <= hi;
+    const atLevel = near(l[n - 1], level * 0.97, level * 1.03) || near(price, level * 0.98, level * 1.03);
+    const atMa = near(l[n - 1], bandLo * 0.99, bandHi * 1.02) || near(l[n - 1], m10 * 0.99, m10 * 1.02);
+    if (!atLevel && !atMa) return { skip: '未回調到突破位或者均線支持帶' };
+    if (price < Math.min(level, bandLo) * 0.98) return { skip: '已經跌穿支持區' };
 
-    const low5 = Math.min(...p.l.slice(-5));
-    const stop = Math.min(m20, low5) * 0.98;
+    // 第一次回調：突破之後之前未曾回到過呢個區
+    const zoneTop = Math.max(level * 1.03, bandHi * 1.02);
+    for (let i = bo + 1; i < n - 1; i++) if (c[i] <= zoneTop) return { skip: '唔係突破後第一次回調' };
+    if (n - 1 - bo < 2) return { skip: '突破後未有回調' };
+
+    // ---- 多重優勢 ----
+    const edges = [];
+    if (atLevel) edges.push('舊阻力變支持');
+    if (atMa) edges.push('均線支持帶');
+    const pbVol = v.slice(bo + 1).reduce((a, x) => a + x, 0) / (n - 1 - bo);
+    if (pbVol < vol50[n - 1]) edges.push('回調縮量');
+    const range = (from, to) => (Math.max(...h.slice(from, to)) - Math.min(...l.slice(from, to))) / c[to - 1];
+    if (range(n - 10, n) < range(n - 30, n - 10)) edges.push('波幅收窄');
+    edges.unshift('Stage 2 升勢');
+    if (edges.length < 4) return { skip: `只有 ${edges.length - 1} 樣支持優勢：${edges.slice(1).join('、') || '冇'}` };
+
+    const stop = Math.min(level, bandLo, l[n - 1]) * 0.98;
     const risk = 1 - stop / price;
     if (risk > 0.08) return { skip: `止蝕位離買入價 ${pctTxt(risk)}，超過 8%` };
+    const spy = ctx.spy?.c;
+    const rs = spy && spy.length > 64 ? c[n - 1] / c[n - 64] - spy[spy.length - 1] / spy[spy.length - 64] : 0;
     return {
-      rank: r3 - spyR3, stop,
-      reason: `強勢股回調 ${pctTxt(pullback)} 到均線支持，縮量；3 個月跑贏 SPY ${pctTxt(r3 - spyR3)}；止蝕距離 ${pctTxt(risk)}`,
+      rank: edges.length * 10 + rs,
+      stop,
+      reason: `${n - 1 - bo} 日前大成交量突破 ${level.toFixed(2)}，第一次回調；優勢：${edges.join('、')}；止蝕距離 ${pctTxt(risk)}`,
     };
   },
   exit(s) {
-    if (s.tech.m50 != null && s.tech.price < s.tech.m50) return '收市跌穿 50 日線';
+    const c = s.prices.c, n = c.length;
+    if (s.tech.m200 != null && last(c) < s.tech.m200) return '跌穿 200 日線，離開 Stage 2';
+    const s20 = sma(c, 20), e20 = ema(c, 20);
+    const below = (i) => c[i] < Math.min(s20[i], e20[i]) * 0.99;
+    if (n > 2 && below(n - 1) && below(n - 2)) return '連續兩日收市跌穿 20 日支持帶';
     return null;
   },
 };
 
-export const STRATEGIES = { app: appScore, jlaw: jlawDraft };
+export const STRATEGIES = { app: appScore, jlaw };
