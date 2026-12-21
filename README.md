@@ -73,6 +73,18 @@ python scripts/update_data.py
 
 喺 App 嘅「設定」頁貼上（儲存喺瀏覽器 localStorage），或者複製 `.env.example` 做 `.env`。注意 `VITE_` 開頭嘅變數會被打包入前端程式碼，公開網站唔好咁做。
 
+## 自動交易（只限模擬盤）
+
+`scripts/paper_trade.mjs` 每個交易日數據更新完之後行一次，用 app 同一套評分決定買賣，喺 **Alpaca 模擬帳戶（假錢）** 落單，結果顯示喺「自動交易」頁。
+
+- 程式寫死只連 `paper-api.alpaca.markets`，仲會檢查帳戶號碼係 `PA` 開頭（模擬帳戶）先落單，唔會用到真錢。
+- 設定：repo **Settings → Secrets and variables → Actions**
+  - Secrets：`ALPACA_KEY_ID`、`ALPACA_SECRET_KEY`（模擬盤 key；唔好貼喺任何對話或者程式碼入面）
+  - Variables：`TRADING_ENABLED=true` 先會落（模擬）單，否則只「試行」；`TRADING_STRATEGY` = `app`（預設）或 `jlaw`（動能回調草稿）
+- 策略喺 `scripts/trading/strategies.mjs`；風險上限（每隻 10%、最多 8 隻、行業 30%、保留 20% 現金、每日最多買 2 隻、單日跌 3% 停買、回落 15% 全部賣出並停止）喺 `paper_trade.mjs` 嘅 `RISK`。
+- 緊急停止：`TRADING_ENABLED` 改做 `false`，或者停用 workflow。觸發「回落 15%」停止之後，要喺 Actions 手動 Run workflow 並剔「重新啟動」。
+- 交易紀錄存喺 `history` 分支嘅 `trading-log.json`（公開 repo，人人睇到）。
+
 ## 項目結構
 
 ```
