@@ -232,8 +232,14 @@ def run(cfg, broker, plan, log, now=None):
     live = not rn["dry"]
 
     acct = broker.account()
-    positions = broker.positions()
-    orders = broker.open_orders()
+    log.setdefault("stops", {})
+    # 只管自己買入嘅股票（交易紀錄入面有嘅），其他程式或者手動買嘅一律唔掂
+    def own_only(ps, os_):
+        mine = set(log["stops"])
+        return [p for p in ps if p["t"] in mine], [o for o in os_ if o["t"] in mine], [p["t"] for p in ps if p["t"] not in mine]
+    positions, orders, others = own_only(broker.positions(), broker.open_orders())
+    if others:
+        rn["notes"].append(f"帳戶入面有唔係呢個程式買嘅股票（{'、'.join(others[:10])}），唔會理佢哋。建議其他程式用另一個模擬帳戶。")
 
     # ---- 模擬本金：當自己只有 HK$X（預設 10 萬）；富途模擬帳戶本身有幾多錢都唔理 ----
     cap_hkd = float(cfg.get("capital_hkd") or 100000)
@@ -402,7 +408,7 @@ def run(cfg, broker, plan, log, now=None):
     # ---- 寫紀錄 ----
     if live and any(a["status"] == "submitted" for a in rn["actions"]):
         time.sleep(2)
-        positions, orders = broker.positions(), broker.open_orders()
+        positions, orders, _ = own_only(broker.positions(), broker.open_orders())
     log.update({
         "updated": now, "asOf": as_of, "broker": "futu", "enabled": enabled,
         "strategy": plan["strategy"], "risk": RISK,
@@ -424,7 +430,7 @@ def main():
     log = load_log(cfg)
     broker = FutuBroker(cfg)
     try:
-        print(f"富途模擬帳戶：{broker.acc_id}（只限模擬環境）")
+        print(f"富途模擬帳戶：{broker.acc_id}（只限模擬環境；想同其他程式分開，用 list-accounts.bat 揀另一個 acc_id）")
         log, rn = run(cfg, broker, plan, log)
     finally:
         broker.close()
