@@ -32,6 +32,12 @@
 - 喺 GitHub 打開 [us-stock-helper](https://github.com/asterleung115/us-stock-helper)，撳綠色「Code」→「Download ZIP」，解壓縮。
 - 打開入面嘅 `trader` 資料夾，雙擊 **`install.bat`**。佢會安裝富途套件，同建立 `config.json`。
 
+### 4b. 同其他程式分開帳戶（如果有其他 AI／程式都用緊 OpenD）
+- 一個 OpenD 可以俾幾個程式同時連，但**唔好兩個程式用同一個模擬帳戶落單**。
+- 雙擊 **`list-accounts.bat`**，會列出你嘅美股模擬帳戶 `acc_id`（通常有兩個）。
+- 揀其中一個，用記事本打開 `config.json`，填入 `"acc_id": 呢個號碼`；另一個留俾其他程式用。
+- 程式亦只會管自己買入嘅股票（交易紀錄入面有嘅），帳戶入面其他股票一律唔掂。
+
 ### 5. 試行一次
 - 確認 OpenD 開住，雙擊 **`run-futu.bat`**。
 - 預設 `trading_enabled` 係 `false`，所以只會「試行」：顯示想點買賣，但唔會落單。
@@ -62,7 +68,7 @@
 | `capital_hkd` | `100000` | 模擬本金（港元）。第一次行之後再改唔會生效 |
 | `futu_host` / `futu_port` | `127.0.0.1` / `11111` | OpenD 位置 |
 | `github_token` | 空 | 上載紀錄去 GitHub 用 |
-| `acc_id` | `0` | 0 = 自動揀美股模擬帳戶 |
+| `acc_id` | `0` | 0 = 自動揀美股模擬帳戶（優先 STOCK_AND_OPTION）；用 `list-accounts.bat` 睇有邊幾個 |
 | `resume` | （冇） | 觸發緊急停止之後，加 `"resume": true` 行一次就會重開，之後記得刪走 |
 
 ## 緊急停止
