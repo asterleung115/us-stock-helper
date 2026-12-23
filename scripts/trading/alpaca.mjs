@@ -38,6 +38,7 @@ export function createClient({ keyId, secret }) {
     base,
     account: () => call('GET', '/v2/account'),
     clock: () => call('GET', '/v2/clock'),
+    calendar: (start, end) => call('GET', `/v2/calendar?start=${start}&end=${end}`),
     positions: () => call('GET', '/v2/positions'),
     openOrders: () => call('GET', '/v2/orders?status=open&limit=500&nested=true'),
     submit: (o) => call('POST', '/v2/orders', o),
@@ -47,6 +48,15 @@ export function createClient({ keyId, secret }) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 最近一個已經收市嘅交易日（用 Alpaca 交易日曆，已計假期同提早收市；時間係美東時間） */
+export async function lastSession(client, now) {
+  const et = (ms) => new Date(ms).toLocaleString('sv-SE', { timeZone: 'America/New_York' }); // 2026-12-22 17:47:00
+  const [today, time] = et(Date.parse(now)).split(' ');
+  const cal = await client.calendar(et(Date.parse(now) - 12 * 86400e3).slice(0, 10), today);
+  const done = (cal || []).filter((x) => x.date < today || (x.date === today && x.close <= time.slice(0, 5)));
+  return done.length ? done.at(-1).date : null;
+}
 
 /** 將 nested 訂單（OTO 嘅止蝕腳）攤平 */
 export function flattenOrders(orders) {
