@@ -272,6 +272,10 @@ def main():
     market_date = str(df.index[-1].date())
     try:
         bench = df[BENCH]["Close"].dropna()
+        # Yahoo 有時會有最新一日嘅日期但未有收市價，所以用 SPY 真係有價嗰日做數據日期，
+        # 否則會將前一日嘅價錢當成今日，仲會覆蓋咗正確嘅歷史記錄
+        if len(bench):
+            market_date = str(bench.index[-1].date())
         bench_price = round(float(bench.iloc[-1]), 2) if len(bench) else None
     except Exception:
         bench_price = None

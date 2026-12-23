@@ -17,7 +17,7 @@ import { writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadStocks, readJSON, daysBetween } from './trading/data.mjs';
-import { createClient, flattenOrders, toAlpaca, fromAlpaca, sleep } from './trading/alpaca.mjs';
+import { createClient, flattenOrders, lastSession, toAlpaca, fromAlpaca, sleep } from './trading/alpaca.mjs';
 import { STRATEGIES } from './trading/strategies.mjs';
 import { RISK } from './trading/risk.mjs';
 
@@ -66,8 +66,11 @@ export async function main(env = process.env) {
   // ---- 數據 ----
   const { stocks, spy, asOf, added } = loadStocks({ dataDir: DATA, universePath: env.TRADING_UNIVERSE || join(ROOT, '.cache', 'sp500-prices.json'), wide: strategy.wideUniverse });
   if (strategy.wideUniverse) run.notes.push(`股票池：app 清單 ${stocks.size - added} 隻 + 標普 500 另外 ${added} 隻`);
-  const stale = !asOf || daysBetween(asOf, now) > 5;
-  if (stale) run.notes.push(`數據太舊（最後交易日 ${asOf || '未知'}），今次唔開新倉。`);
+  // 數據一定要啱啱好係最近一個已收市嘅交易日先會按規則買賣。Yahoo 有時未有最新一日，
+  // 開市時段手動行又會攞到未收市嘅價，兩種情況都唔可以用嚟做決定。
+  const session = await lastSession(client, now);
+  const fresh = !!asOf && asOf === session;
+  if (!fresh) run.notes.push(`股價數據係 ${asOf || '未知'}，但最近收市嘅交易日係 ${session || '未知'}，今次唔按規則買賣，只檢查緊急停止同止蝕單。`);
 
   // ---- 帳戶狀態 ----
   let positions = await client.positions();
@@ -93,14 +96,14 @@ export async function main(env = process.env) {
   // Alpaca 模擬帳戶預設有 US$100,000；程式只會用自己本金加減盈虧嗰部分，唔會用晒成個帳戶。
   const capHkd = +(env.TRADING_CAPITAL_HKD || 100000);
   // 試行期間未有真正落單，所以第一次正式落單嗰日先重新計起步點，同 SPY 比較先公平
-  if (live && log.start?.dry) { log.start = null; log.equity = []; log.peakEquity = null; }
-  if (!log.start) log.start = { date: asOf, at: now, dry: !live, capitalHkd: capHkd, capital: round2(capHkd / HKD), equity: round2(capHkd / HKD), acctEquity, spy: spy?.c?.at(-1) ?? null };
+  if (live && fresh && log.start?.dry) { log.start = null; log.equity = []; log.peakEquity = null; }
+  if (!log.start) log.start = { date: asOf, at: now, dry: !live || !fresh, capitalHkd: capHkd, capital: round2(capHkd / HKD), equity: round2(capHkd / HKD), acctEquity, spy: spy?.c?.at(-1) ?? null };
   const offset = log.start.capital != null ? log.start.capital - (log.start.acctEquity ?? acctEquity) : 0;
   const equity = acctEquity + offset, lastEquity = acctLast + offset;
   const invested = positions.reduce((a, p) => a + Math.abs(+p.market_value), 0);
   const cash = Math.min(acctCash, equity - invested);
   log.peakEquity = Math.max(log.peakEquity || 0, equity);
-  if (asOf) {
+  if (fresh) {
     log.equity = (log.equity || []).filter((e) => e.d !== asOf);
     log.equity.push({ d: asOf, equity: round2(equity), spy: spy?.c?.at(-1) ?? null });
     log.equity = log.equity.slice(-750);
@@ -153,6 +156,7 @@ export async function main(env = process.env) {
       const t = fromAlpaca(p.symbol);
       const s = stocks.get(t);
       if (!s) { run.notes.push(`${t} 冇最新數據，今次唔評估。`); continue; }
+      if (!fresh) continue;
       const qty = Math.floor(+p.qty);
       let why = strategy.exit(s, p, { spy });
       if (!why && mk.reduce && +p.unrealized_plpc <= 0) why = '大市唔健康，減持未有利潤嘅股票';
@@ -207,9 +211,9 @@ export async function main(env = process.env) {
     const kept = positions.filter((p) => !sold.has(fromAlpaca(p.symbol)));
     let slots = Math.min(RISK.maxPositions - kept.length - pendingBuys.length, RISK.maxNewPerDay - pendingBuys.length);
 
-    if (dayChange <= RISK.dailyLossStopPct) run.notes.push(`今日組合跌 ${Math.abs(dayChange * 100).toFixed(1)}%，超過 3%，暫停買入。`);
+    if (!fresh) { /* 上面已經記低 */ }
+    else if (dayChange <= RISK.dailyLossStopPct) run.notes.push(`今日組合跌 ${Math.abs(dayChange * 100).toFixed(1)}%，超過 3%，暫停買入。`);
     else if (!mk.ok) run.notes.push(mk.reason);
-    else if (stale) { /* 上面已經記低 */ }
     else if (slots <= 0) run.notes.push('持股數目或者今日新倉已到上限。');
     else {
       // 行業同現金
@@ -276,7 +280,7 @@ export async function main(env = process.env) {
     orders = flattenOrders(await client.openOrders()).filter((o) => OPEN.has(o.status));
   }
   log.updated = now;
-  log.asOf = asOf;
+  if (fresh || !log.asOf) log.asOf = asOf;
   log.enabled = enabled;
   log.strategy = { id: strategy.id, label: strategy.label, rules: strategy.rules };
   log.risk = RISK;
@@ -294,7 +298,7 @@ export async function main(env = process.env) {
   writeFileSync(LOG_PATH, JSON.stringify(log, null, 1));
 
   const mode = run.dry ? '試行（冇落單）' : '模擬盤落單';
-  const line = `${mode}｜策略：${strategy.label}｜資金 US$${round2(equity)}（約 HK$${Math.round(equity * HKD).toLocaleString('en-US')}）｜動作 ${run.actions.length} 個`;
+  const line = `${mode}${fresh ? '' : '，數據未更新'}｜策略：${strategy.label}｜資金 US$${round2(equity)}（約 HK$${Math.round(equity * HKD).toLocaleString('en-US')}）｜動作 ${run.actions.length} 個`;
   notice('自動模擬交易', line);
   summary(`### 自動模擬交易\n${line}\n\n${run.actions.map((a) => `- ${a.type} ${a.t || ''} ${a.qty ?? ''}：${a.reason || ''} (${a.status}${a.error ? ' ' + a.error : ''})`).join('\n') || '- 冇動作'}\n\n${run.notes.map((n) => `- ${n}`).join('\n')}`);
   if (run.actions.some((a) => a.status === 'error')) process.exitCode = 1;
