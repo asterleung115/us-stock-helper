@@ -14,6 +14,28 @@ import { sma, ema } from '../../src/lib/indicators.js';
 const last = (a) => a[a.length - 1];
 const pctTxt = (x) => `${(x * 100).toFixed(1)}%`;
 
+/**
+ * SPY 200 日線熊市狀態，進入同離開都要確認，免得貼住 200 日線嗰陣日日轉：
+ *   進入：連續 2 日收市低過 200 日線 1% 以上，或者連續 3 日收市低過 200 日線
+ *   離開：連續 2 日收市高過 200 日線 1% 以上，或者連續 3 日收市高過 200 日線
+ * 每次都由歷史頭一日重新推算，所以唔使另外儲存狀態。
+ */
+export function bearState(closes) {
+  const m = sma(closes, 200);
+  let bear = null, below = 0, above = 0, farBelow = 0, farAbove = 0;
+  closes.forEach((c, i) => {
+    if (m[i] == null) return;
+    if (bear === null) bear = c < m[i]; // 起步點：冇更早嘅歷史，直接睇第一日
+    below = c < m[i] ? below + 1 : 0;
+    above = c > m[i] ? above + 1 : 0;
+    farBelow = c < m[i] * 0.99 ? farBelow + 1 : 0;
+    farAbove = c > m[i] * 1.01 ? farAbove + 1 : 0;
+    if (!bear && (farBelow >= 2 || below >= 3)) bear = true;
+    else if (bear && (farAbove >= 2 || above >= 3)) bear = false;
+  });
+  return !!bear;
+}
+
 /* ---------- 策略一：用 app 嘅「決策導航」評分 ---------- */
 const appScore = {
   id: 'app',
@@ -94,7 +116,8 @@ const jlaw = {
   wideUniverse: true, // 喺成個標普 500 揀
   rules: [
     '股票池：成個標普 500 加 app 清單（冇業績日期嘅股票就避唔到業績）',
-    '大市：SPY 喺 50 日線之上先開新倉；跌穿 50 同 200 日線就唔開新倉，仲會減持未有利潤嘅股票',
+    '大市：SPY 喺 50 日線之上先開新倉；跌穿 50 日線就唔開新倉；如果同時確認跌穿 200 日線，仲會減持未有利潤嘅股票',
+    '200 日線緩衝：連續 2 日收市低過 1% 以上，或者連續 3 日收市低過，先算確認跌穿；升返上去都要同樣確認先算離開',
     '選股：市值 ≥ 30 億美元、股價 ≥ $10、10／30／60／90 日平均成交量都 ≥ 50 萬股、日均成交額 ≥ 5,000 萬美元',
     '趨勢：股價 > 50 日線 > 200 日線，兩條線都向上；10 日線 ≥ 20 日線',
     '強勢：1 個月同 6 個月升幅都 ≥ 2 倍 SPY；RS 線（個股 ÷ SPY）喺 21 日線之上',
@@ -108,10 +131,9 @@ const jlaw = {
   marketOk(ctx) {
     const c = ctx.spy?.c;
     if (!c || c.length < 200) return { ok: true };
-    const px = last(c), m50 = last(sma(c, 50)), m200 = last(sma(c, 200));
-    if (px > m50) return { ok: true };
-    if (px > m200) return { ok: false, reason: 'SPY 跌穿 50 日線，大市轉弱，暫停開新倉' };
-    return { ok: false, reduce: true, reason: 'SPY 跌穿 50 同 200 日線，大市唔健康：唔開新倉，減持未有利潤嘅股票' };
+    if (last(c) > last(sma(c, 50))) return { ok: true };
+    if (!bearState(c)) return { ok: false, reason: 'SPY 跌穿 50 日線，大市轉弱，暫停開新倉（未確認跌穿 200 日線，唔使減持）' };
+    return { ok: false, reduce: true, reason: 'SPY 跌穿 50 日線，並且確認跌穿 200 日線，大市唔健康：唔開新倉，減持未有利潤嘅股票' };
   },
   entry(s, ctx) {
     const sc = screen(s, ctx);
