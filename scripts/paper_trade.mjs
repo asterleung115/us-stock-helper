@@ -92,7 +92,9 @@ export async function main(env = process.env) {
   // ---- 模擬本金：只當帳戶入面有 HK$100,000（預設，按聯繫匯率 7.8 換算），用嚟計倉位、回報同風險 ----
   // Alpaca 模擬帳戶預設有 US$100,000；程式只會用自己本金加減盈虧嗰部分，唔會用晒成個帳戶。
   const capHkd = +(env.TRADING_CAPITAL_HKD || 100000);
-  if (!log.start) log.start = { date: asOf, at: now, capitalHkd: capHkd, capital: round2(capHkd / HKD), equity: round2(capHkd / HKD), acctEquity, spy: spy?.c?.at(-1) ?? null };
+  // 試行期間未有真正落單，所以第一次正式落單嗰日先重新計起步點，同 SPY 比較先公平
+  if (live && log.start?.dry) { log.start = null; log.equity = []; log.peakEquity = null; }
+  if (!log.start) log.start = { date: asOf, at: now, dry: !live, capitalHkd: capHkd, capital: round2(capHkd / HKD), equity: round2(capHkd / HKD), acctEquity, spy: spy?.c?.at(-1) ?? null };
   const offset = log.start.capital != null ? log.start.capital - (log.start.acctEquity ?? acctEquity) : 0;
   const equity = acctEquity + offset, lastEquity = acctLast + offset;
   const invested = positions.reduce((a, p) => a + Math.abs(+p.market_value), 0);

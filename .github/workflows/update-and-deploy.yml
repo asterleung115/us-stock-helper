@@ -71,19 +71,19 @@ jobs:
           node-version: 20
           cache: npm
 
-      # 富途模擬交易嘅交易計劃：計好今晚可以買邊隻、持倉要唔要賣，發佈去網站 data/trade-plan.json，
-      # 由 Aster 部電腦上面嘅 trader/futu_trade.py 喺美股開市後讀取同落單。
+      # （後備方案）富途模擬交易嘅交易計劃：計好今晚可以買邊隻、持倉要唔要賣，發佈去網站 data/trade-plan.json，
+      # 俾電腦上面嘅 trader/futu_trade.py 讀取。用 Alpaca 嘅時候唔會用到。
       - name: 計算交易計劃
         continue-on-error: true
         env:
           TRADING_STRATEGY: ${{ vars.TRADING_STRATEGY }}
         run: node scripts/trade_plan.mjs
 
-      # （後備方案）Alpaca 模擬盤：要將 Variable TRADING_BROKER 設做 alpaca 先會行。未設定 key 就自動跳過。
+      # Alpaca 模擬盤（預設）：未設定 key 就自動跳過。將 Variable TRADING_BROKER 設做 futu 就會停用呢步。
       # TRADING_ENABLED 唔係 true 就只會「試行」：記低會點做，但唔落單。
       # 失敗都繼續發佈網站。push 去 main 唔會觸發交易。
       - name: 自動模擬交易（Alpaca）
-        if: github.event_name != 'push' && vars.TRADING_BROKER == 'alpaca'
+        if: github.event_name != 'push' && vars.TRADING_BROKER != 'futu'
         continue-on-error: true
         env:
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
