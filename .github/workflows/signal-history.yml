@@ -1,0 +1,29 @@
+# 一次性研究：重播過去三年標普 500 股價，計 J Law 規則有幾多次買入訊號。唔會連接 Alpaca，亦唔會改任何記錄。
+name: 計過往買入訊號
+
+on:
+  push:
+    branches: [claude/project-thread-tnjypr]
+    paths: [.github/workflows/signal-history.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r scripts/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: python scripts/research/download_history.py "$RUNNER_TEMP/history.json" 5y
+      - name: 現行規則
+        run: node scripts/research/signal_history.mjs "$RUNNER_TEMP/history.json"
+      - name: 比較版本（第一次回調放寬寫法）
+        run: node scripts/research/signal_history_b.mjs "$RUNNER_TEMP/history.json"
