@@ -35,10 +35,11 @@ export function loadStocks({ dataDir, universePath, wide }) {
     // 標普 500 股票池（update_screener.py 寫，唔發佈）
     const uni = readJSON(universePath, {});
     for (const [t, u] of Object.entries(uni)) {
+      if (stocks.has(t)) stocks.get(t).nextEarnings ||= u.earn || null;
       if (stocks.has(t) || t === 'SPY') continue;
       try {
         const prices = { t, d: u.d, o: u.o, h: u.h, l: u.l, c: u.c, v: u.v };
-        stocks.set(t, { t, prices, tech: technical(prices, market), verdict: { score: null }, isEtf: false, sector: u.sector || '其他', marketCap: u.mcap ?? null, nextEarnings: null, lastDate: u.d.at(-1), wide: true });
+        stocks.set(t, { t, prices, tech: technical(prices, market), verdict: { score: null }, isEtf: false, sector: u.sector || '其他', marketCap: u.mcap ?? null, nextEarnings: u.earn || null, lastDate: u.d.at(-1), wide: true });
         added++;
       } catch (e) { console.error(`${t} 分析失敗：${e.message}`); }
     }

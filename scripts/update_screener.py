@@ -90,6 +90,13 @@ def price_metrics(close: pd.Series):
     }
 
 
+def next_earnings(info):
+    """下次業績日期（Yahoo 公司資料，可能係估計日期）；搵唔到或者已經過咗就 None"""
+    ts = num(info.get("earningsTimestampStart"))
+    d = datetime.fromtimestamp(ts, timezone.utc).date() if ts else None
+    return d.isoformat() if d and d >= datetime.now(timezone.utc).date() else None
+
+
 def info_for(sym):
     for attempt in range(3):
         try:
@@ -101,6 +108,7 @@ def info_for(sym):
                 "sector": i.get("sector"),
                 "exchange": i.get("exchange"),
                 "mcap": num(i.get("marketCap")),
+                "earn": next_earnings(i),
                 "pe": num(i.get("trailingPE")),
                 "fpe": num(i.get("forwardPE")),
                 "revG": num(i.get("revenueGrowth")),
@@ -254,6 +262,7 @@ def dump_trading_universe(df, metrics, infos):
                 "v": [int(x) if x == x else 0 for x in d["Volume"]],
                 "mcap": i.get("mcap"),
                 "sector": i.get("sector"),
+                "earn": i.get("earn"),
             }
         except Exception:
             continue

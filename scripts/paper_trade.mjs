@@ -174,8 +174,22 @@ export async function main(env = process.env) {
       const meta = log.stops[t] || {};
       const part = strategy.manage?.(s, p, meta);
       const half = Math.floor(qty / 2);
-      if (!part || half < 1) continue;
+      if (!part) continue;
       const newStop = round2(part.newStop);
+      if (half < 1) {
+        // 得 1 股賣唔到一半，就只將止蝕升到成本
+        const reason = `${part.reason.replace(/，.*/, '')}，但得 ${qty} 股賣唔到一半，只將止蝕升到 ${newStop}`;
+        if (newStop <= (meta.stop ?? 0) || newStop >= s.tech.price) continue;
+        if (!live) { act({ type: 'stop', t, qty, stop: newStop, reason, status: 'dry' }); continue; }
+        try {
+          await cancelSymbol(p.symbol);
+          const o = await client.submit({ symbol: p.symbol, qty: String(qty), side: 'sell', type: 'stop', stop_price: String(newStop), time_in_force: 'gtc' });
+          act({ type: 'stop', t, qty, stop: newStop, reason, status: 'submitted', orderId: o.id });
+          log.stops[t] = { ...meta, stop: newStop, partial: true, filled: true };
+          restopped.add(t);
+        } catch (e) { act({ type: 'stop', t, qty, stop: newStop, reason, status: 'error', error: e.message }); }
+        continue;
+      }
       if (!live) { act({ type: 'partial', t, qty: half, price: s.tech.price, stop: newStop, reason: part.reason, status: 'dry' }); continue; }
       try {
         await cancelSymbol(p.symbol);
@@ -186,7 +200,7 @@ export async function main(env = process.env) {
         restopped.add(t);
       } catch (e) { act({ type: 'partial', t, qty: half, reason: part.reason, status: 'error', error: e.message }); }
     }
-    if (live && (sold.size || restopped.size)) await refreshOrders();
+    if (live) await refreshOrders(); // 就算上面有單失敗，下一步都會見到邊隻冇止蝕單
 
     // ---- 2. 冇賣嘅持倉都要有止蝕單 ----
     for (const p of positions) {
@@ -234,6 +248,8 @@ export async function main(env = process.env) {
         if (s.nextEarnings && daysBetween(asOf, s.nextEarnings) >= 0 && daysBetween(asOf, s.nextEarnings) <= RISK.earningsBlackoutDays) continue;
         const e = strategy.entry(s, { spy, stoppedOut: log.stoppedOut[s.t] || null });
         if (e.skip) continue;
+        // 查唔到業績日期就當有風險，寧願唔買
+        if (!s.nextEarnings) { run.notes.push(`${s.t} 符合買入條件，但查唔到下次業績日期，今次唔買。`); continue; }
         cands.push({ s, ...e });
       }
       cands.sort((a, b) => b.rank - a.rank);
